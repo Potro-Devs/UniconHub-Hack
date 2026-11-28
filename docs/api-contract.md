@@ -153,6 +153,39 @@ Todos los endpoints exigen sesión de personal escolar. **Alumno → 403 en todo
   - Crea `assignments` (`status = 'active'`), `assignment_questions` (`position` 1..n) y `assignment_targets` en **una sola transacción**: si algo falla, no queda nada.
   - Destinatarios: todos `pending`. En `paper` quedan con `isScreenLocked: true` desde el inicio (AGENTS.md §4.9); en `screen`, sin bloqueo.
 
+### Cuestionarios: campos de pistas, gráfico y error típico (migración 012)
+
+- `POST /quizzes` y `PATCH /quizzes/:quizId` aceptan por pregunta `hints: [nivel1, nivel2, nivel3]` (cada una ≤ 240; por compatibilidad también `hint`, que cuenta como nivel 1), `visual` (`{ type, theme, parts, shaded }` o `null`; uno inválido se guarda como `null`) y, en cada distractor de opción múltiple, `errorTag` (≤ 60) y `errorExplanation` (≤ 240). En el cuestionario, `aiAssisted: true` marca que se armó desde un borrador con IA (ya no se desmarca al editar).
+- **Barrera final:** una pregunta de opción múltiple con una pista que contiene literalmente la respuesta correcta → 422 `HINT_REVEALS_ANSWER` con `details: { index, levels }`, aunque el frontend falle.
+- El detalle devuelve `hint` (nivel 1, como antes), `hints` (3 niveles; los viejos traen `['…', '', '']`), `visual` y `aiAssisted`. El PDF dibuja el gráfico solo con contorno.
+
+### Borradores de cuestionario con IA (`/quizzes/ai-drafts`)
+
+| Método y ruta | Roles | Cuerpo | Respuesta `data` | Errores |
+| --- | --- | --- | --- | --- |
+| `GET /quizzes/ai-drafts/status` | teacher | — | `{ enabled, maxQuestions, remainingThisHour }` | 401, 403 |
+| `POST /quizzes/ai-drafts` | teacher | `{ groupId, skillCode, topic, objective?, expectedLearnings?, questionCount? }` | `AiDraft` · `meta` | ver abajo |
+
+- **Genera, valida y devuelve; no escribe en SQLite.** El borrador solo se guarda cuando la docente da Guardar (`POST/PATCH /quizzes`). `status` nunca expone la llave ni el modelo.
+- **Proveedor:** Gemini (`GEMINI_API_KEY`, modelo por defecto `gemini-3.5-flash-lite`) o Claude (`ANTHROPIC_API_KEY`); con ambas llaves se usa Gemini salvo `AI_PROVIDER=claude`. Salida JSON con el mismo esquema en los dos.
+- **Privacidad:** a la IA solo le llegan el grado (del grupo), la habilidad y el texto de la docente. Nunca nombres de alumnos, `internal_folio`, `groupId` ni el nombre del grupo. Antes de llamar, el servidor rechaza el texto si trae un folio (`AXI-` + 8) o el nombre de un alumno de su escuela (comparado en el servidor).
+- **Límites:** `topic` 1–120, `objective` ≤ 300, hasta 5 `expectedLearnings` de ≤ 200, `questionCount` de 3 a `AI_MAX_QUESTIONS` (máx. 8, por defecto 5). Cuota de `AI_RATE_LIMIT_PER_HOUR` (10) por docente y hora, y una generación en curso por docente.
+- `AiDraft`: `{ title, grade, skillCode, aiAssisted: true, questions: [{ uid, questionType: 'multiple_choice', prompt, options: [{ label, text, isCorrect, errorTag, errorExplanation }], hints: [3], visual, review: { status: 'ok' | 'needs_review', problems } }] }`. El servidor baraja la posición de la correcta.
+- `meta`: `{ requested, usable, flagged, discarded, belowMinimum, usage: { inputTokens, outputTokens } }`. `belowMinimum` es `true` si quedan menos de 3 usables; se devuelve igual para completar a mano.
+- **Se descarta** un reactivo sin 3 distractores, con opciones repetidas, con campos vacíos o demasiado largo. **Se marca `needs_review`** (`problems`) si una pista contiene la respuesta (`HINT_REVEALS_ANSWER`; solo coincidencias literales), si el gráfico era inválido o no es de fracciones (`VISUAL_REMOVED`, se quita) o si un `errorTag` no está en el catálogo de la habilidad (`UNKNOWN_ERROR_TAG`).
+
+| HTTP | Código | Cuándo |
+| --- | --- | --- |
+| 400 | `VALIDATION_ERROR` | Entrada inválida |
+| 404 | `GROUP_NOT_FOUND` | El grupo no existe o no es de la docente |
+| 409 | `AI_DRAFT_IN_PROGRESS` | Ya hay una generación en curso de esa docente |
+| 422 | `SKILL_NOT_IN_GRADE` | La habilidad no va en el grado del grupo |
+| 422 | `PERSONAL_DATA_DETECTED` | Nombre o folio de un alumno en el texto |
+| 429 | `AI_RATE_LIMITED` | Cuota agotada (propia o del proveedor); `details.retryAfterSeconds` |
+| 502 | `AI_UPSTREAM_ERROR` | Error de la API, `refusal`, `max_tokens` o JSON ilegible |
+| 503 | `AI_DISABLED` | No hay llave de IA (`GEMINI_API_KEY`, o `ANTHROPIC_API_KEY` con Claude) |
+| 504 | `AI_TIMEOUT` | Se agotó `AI_TIMEOUT_MS` |
+
 ## Paper Mode (`/api/v1/paper`)
 
 > **Estado:** los 6 endpoints están implementados (hoja genérica, hoja de respuestas OMR dedicada, layout OMR, pistas, avance y captura). El corte de dominio se comparte con pantalla en `diagnostics/diagnostics.mastery.js` (`closeSkillSessions`).
