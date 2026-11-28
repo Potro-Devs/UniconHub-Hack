@@ -7,7 +7,15 @@ import { InterfaceIcon } from '@/shared/components/InterfaceIcon';
 import { useAppUi } from '@/shared/state/AppUiContext';
 import { buttonStyle } from '@/shared/styles/ui';
 import { assessmentsApi } from './assessments.api';
-import { createEmptyQuizDraft, quizDetailToDraft } from './assessments.logic';
+import {
+  aiDraftErrorMessage,
+  createEmptyQuizDraft,
+  draftHasContent,
+  mapAiDraftToBuilderDraft,
+  pendingReviewIndexes,
+  quizDetailToDraft,
+} from './assessments.logic';
+import { AiDraftPanel } from './AiDraftPanel';
 import { QuizBuilderTab } from './QuizBuilderTab';
 import { QuizDetailModal } from './QuizDetailModal';
 import { QuizzesCatalogTab } from './QuizzesCatalogTab';
@@ -52,6 +60,11 @@ export function QuizzesBuilderScreen() {
   const [saveError, setSaveError] = useState('');
   const [lastSavedQuiz, setLastSavedQuiz] = useState(null);
   const [exportingId, setExportingId] = useState(null);
+
+  // Borrador con IA: vive aquí (no en la pestaña) para no perderlo al cambiar de pestaña.
+  const [aiStatus, setAiStatus] = useState(null);
+  const [ai, setAi] = useState({ phase: 'idle', error: '', pendingChoice: null, result: null });
+  const aiAbortRef = useRef(null);
 
   const catalogAbortRef = useRef(null);
   const catalogReqIdRef = useRef(0);
@@ -111,6 +124,77 @@ export function QuizzesBuilderScreen() {
   }, [loadQuizzes]);
 
   useEffect(() => () => detailAbortRef.current?.abort(), []);
+
+  const refreshAiStatus = useCallback(async () => {
+    try {
+      setAiStatus(await assessmentsApi.getAiDraftStatus());
+    } catch {
+      setAiStatus({ enabled: false });
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshAiStatus();
+    return () => aiAbortRef.current?.abort();
+  }, [refreshAiStatus]);
+
+  // La respuesta tarda hasta un minuto: se aplica sobre el borrador más reciente, no sobre una copia vieja.
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+
+  const applyAiDraft = (aiDraft, meta, mode) => {
+    const next = mapAiDraftToBuilderDraft(draftRef.current, aiDraft, mode);
+    setDraft(next);
+    setActiveQuestionIndex(Math.max(0, next.questions.length - aiDraft.questions.length));
+    setLastSavedQuiz(null);
+    setAi({ phase: 'idle', error: '', pendingChoice: null, result: meta });
+  };
+
+  const handleGenerateAi = async (form) => {
+    if (!activeGroup) return;
+    aiAbortRef.current?.abort();
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
+    setAi({ phase: 'loading', error: '', pendingChoice: null, result: null });
+    try {
+      const { data, meta } = await assessmentsApi.createAiDraft(
+        { groupId: activeGroup.id, skillCode: draft.skillCode, ...form },
+        { signal: controller.signal },
+      );
+      const current = draftRef.current;
+      if (draftHasContent(current) && data.questions.length > 0) {
+        setAi({ phase: 'idle', error: '', pendingChoice: { data, meta, currentCount: current.questions.length }, result: null });
+      } else {
+        applyAiDraft(data, meta, 'replace');
+      }
+    } catch (error) {
+      setAi({
+        phase: 'idle',
+        error: error?.name === 'AbortError' ? 'Cancelado. Puedes intentarlo de nuevo cuando quieras.' : aiDraftErrorMessage(error),
+        pendingChoice: null,
+        result: null,
+      });
+    } finally {
+      if (aiAbortRef.current === controller) aiAbortRef.current = null;
+      refreshAiStatus();
+    }
+  };
+
+  const handleChooseAi = (mode) => {
+    const pending = ai.pendingChoice;
+    if (!pending) return;
+    if (!mode) {
+      setAi({ phase: 'idle', error: '', pendingChoice: null, result: null });
+      return;
+    }
+    applyAiDraft(pending.data, pending.meta, mode);
+  };
+
+  const goToFirstReview = () => {
+    const [first] = pendingReviewIndexes(draft);
+    if (first != null) setActiveQuestionIndex(first);
+    document.getElementById('qb-active-q-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const openQuizDetail = async (quizId) => {
     detailAbortRef.current?.abort();
@@ -332,6 +416,21 @@ export function QuizzesBuilderScreen() {
             onEditOwnQuiz={loadQuizIntoBuilder}
             onExportPdf={handleExportPdf}
             exportingId={exportingId}
+            aiPanel={
+              <AiDraftPanel
+                status={aiStatus}
+                groupGrade={activeGroup?.grade ?? null}
+                skillCode={draft.skillCode}
+                phase={ai.phase}
+                error={ai.error}
+                pendingChoice={ai.pendingChoice}
+                result={ai.result}
+                onGenerate={handleGenerateAi}
+                onCancel={() => aiAbortRef.current?.abort()}
+                onChoose={handleChooseAi}
+                onGoToReview={goToFirstReview}
+              />
+            }
           />
         </div>
       )}
