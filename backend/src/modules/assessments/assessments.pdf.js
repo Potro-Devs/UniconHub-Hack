@@ -4,7 +4,7 @@
  * Nunca incluye las respuestas correctas ni pistas reveladoras: está listo para fotocopiar.
  */
 import PDFDocument from 'pdfkit';
-import { drawQuestionVisual, questionVisualHeight } from '../../shared/pdf/question-visual.js';
+import { drawQuestionVisual, isSideVisual, questionVisualHeight, questionVisualWidth } from '../../shared/pdf/question-visual.js';
 import {
   CARD_RADIUS,
   CONTENT_BOTTOM,
@@ -22,25 +22,37 @@ const CARD_TOP = 12; // espacio para la insignia "Pregunta N" sobre la tarjeta
 const CARD_GAP = 8;
 const PROMPT_WIDTH = CW - 52;
 const OPTION_WIDTH = CW - 76;
+const SIDE_GAP = 18; // separación entre el texto y un dibujo a la derecha
 const INSTRUCTION =
   'Lee con calma cada pregunta y responde sin prisa. No hay tiempo límite. En opción múltiple o verdadero/falso rellena un solo círculo.';
 
-function promptHeight(doc, question) {
+/**
+ * Medidas de la tarjeta (una sola fuente para medir y dibujar).
+ * Pizza, pastel y chocolate van a la DERECHA del enunciado y las opciones: así una pregunta con
+ * dibujo mide casi lo mismo que una sin dibujo y 4 caben en una hoja (menos fotocopias).
+ * La tira `plain`, que es ancha, sigue debajo del enunciado.
+ */
+function cardLayout(doc, question) {
+  const visualHeight = questionVisualHeight(question.visual);
+  const side = visualHeight > 0 && isSideVisual(question.visual);
+  const sideWidth = side ? questionVisualWidth(question.visual) + SIDE_GAP : 0;
+  const promptWidth = PROMPT_WIDTH - sideWidth;
+  const optionWidth = OPTION_WIDTH - sideWidth;
   doc.font('Helvetica-Bold').fontSize(10);
-  return doc.heightOfString(question.prompt, { width: PROMPT_WIDTH });
-}
-
-function optionRows(doc, question) {
+  const promptHeight = doc.heightOfString(question.prompt, { width: promptWidth });
   doc.font('Helvetica').fontSize(9.5);
-  return question.options.map((opt) => Math.max(15, doc.heightOfString(opt.text, { width: OPTION_WIDTH }) + 3));
+  const rows = question.questionType === 'multiple_choice'
+    ? question.options.map((opt) => Math.max(15, doc.heightOfString(opt.text, { width: optionWidth }) + 3))
+    : [];
+  const answer = question.questionType === 'multiple_choice' ? rows.reduce((sum, h) => sum + h, 0)
+    : question.questionType === 'true_false' ? 22 : 26;
+  const text = promptHeight + 8 + answer;
+  const body = side ? Math.max(text, visualHeight) : text + (visualHeight ? visualHeight + 8 : 0);
+  return { side, visualHeight, promptWidth, optionWidth, promptHeight, rows, height: 10 + body + 4 };
 }
 
 function cardHeight(doc, question) {
-  let answer = 26;
-  if (question.questionType === 'multiple_choice') answer = optionRows(doc, question).reduce((sum, h) => sum + h, 0);
-  else if (question.questionType === 'true_false') answer = 22;
-  const visualHeight = questionVisualHeight(question.visual);
-  return 10 + promptHeight(doc, question) + 8 + (visualHeight ? visualHeight + 8 : 0) + answer + 4;
+  return cardLayout(doc, question).height;
 }
 
 /** Folio, nombre, fecha, casilla de apoyo opcional e instrucciones. Devuelve la Y donde empiezan las preguntas. */
@@ -79,13 +91,21 @@ function drawQuestionCard(doc, question, y, h) {
   doc.lineWidth(1.5).roundedRect(M, y, CW, h, CARD_RADIUS).stroke(INK);
   drawBadge(doc, `Pregunta ${question.position}`, y);
 
-  doc.fillColor(INK).font('Helvetica-Bold').fontSize(10).text(question.prompt, M + 40, y + 10, { width: PROMPT_WIDTH });
-  let top = y + 10 + promptHeight(doc, question) + 8;
-  const visualHeight = drawQuestionVisual(doc, question.visual, M + 40, top, PROMPT_WIDTH);
-  if (visualHeight) top += visualHeight + 8;
+  const layout = cardLayout(doc, question);
+  doc.fillColor(INK).font('Helvetica-Bold').fontSize(10).text(question.prompt, M + 40, y + 10, { width: layout.promptWidth });
+  let top = y + 10 + layout.promptHeight + 8;
+  if (layout.side) {
+    // A la derecha, centrado en el alto del contenido.
+    const width = questionVisualWidth(question.visual);
+    const bodyHeight = h - 14;
+    drawQuestionVisual(doc, question.visual, M + CW - 16 - width, y + 10 + (bodyHeight - layout.visualHeight) / 2, width);
+  } else if (layout.visualHeight) {
+    drawQuestionVisual(doc, question.visual, M + 40, top, PROMPT_WIDTH);
+    top += layout.visualHeight + 8;
+  }
 
   if (question.questionType === 'multiple_choice') {
-    const rows = optionRows(doc, question);
+    const { rows } = layout;
     let oy = top;
     question.options.forEach((opt, i) => {
       doc.lineWidth(1).circle(M + 50, oy + 5.5, 6).stroke(INK);
@@ -94,7 +114,7 @@ function drawQuestionCard(doc, question, y, h) {
         align: 'center',
         lineBreak: false,
       });
-      doc.font('Helvetica').fontSize(9.5).text(opt.text, M + 64, oy + 1.5, { width: OPTION_WIDTH });
+      doc.font('Helvetica').fontSize(9.5).text(opt.text, M + 64, oy + 1.5, { width: layout.optionWidth });
       oy += rows[i];
     });
   } else if (question.questionType === 'true_false') {

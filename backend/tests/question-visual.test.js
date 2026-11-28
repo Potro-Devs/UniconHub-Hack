@@ -103,7 +103,7 @@ describe('PDF: dibuja en blanco y negro, solo contorno', () => {
     const v = { type: 'fraction_bar', theme: 'chocolate', parts: 8, shaded: 3 };
     const { doc, count } = recorder();
     assert.equal(drawQuestionVisual(doc, v, 0, 0, 300), questionVisualHeight(v));
-    assert.equal(questionVisualHeight(v), 60, '8 cuadritos en 2 filas');
+    assert.equal(questionVisualHeight(v), 52, '8 cuadritos en 2 filas de 26 pt');
     assert.equal(count('dash'), 3);
     assert.equal(count('roundedRect'), 3 + 5 * 2);
   });
@@ -125,6 +125,23 @@ describe('PDF: dibuja en blanco y negro, solo contorno', () => {
     const drawn = await renderQuizPdf({ ...base, questions: [{ ...question, visual: { type: 'fraction_circle', theme: 'pizza', parts: 4, shaded: 1 } }] });
     assert.equal(drawn.subarray(0, 5).toString(), '%PDF-');
     assert.ok(drawn.length > plain.length, 'el PDF con gráfico tiene trazos extra');
+  });
+
+  test('4 preguntas con dibujo caben en 1 hoja Carta (pizza/pastel/chocolate van a la derecha)', async () => {
+    const pages = (pdf) => (pdf.toString('latin1').match(/\/Type \/Page[^s]/g) || []).length;
+    const bank = generateQuestionBank(createRng(20261123)).filter((q) => q.grade === 3 && q.skill === 'fractions');
+    const asQuiz = (qs) => ({
+      title: 'Fracciones · prueba 1', grade: 3, skill: { name: 'Fracciones' },
+      questions: qs.map((q, i) => ({ position: i + 1, prompt: q.stem, questionType: 'multiple_choice', visual: q.visual,
+        options: [q.correct, ...q.distractors.map((x) => x.text)].map((text, k) => ({ label: 'ABCD'[k], text })) })),
+    });
+    const pizza = { ...bank[0], stem: 'Una pizza se parte en 8 rebanadas iguales y 3 tienen champiñones. ¿Qué fracción de la pizza tiene champiñones?',
+      visual: { type: 'fraction_circle', theme: 'pizza', parts: 8, shaded: 3 } };
+    const chocolate = { ...bank[0], visual: { type: 'fraction_bar', theme: 'chocolate', parts: 8, shaded: 3 } };
+    // Con la casilla de apoyo de Modo Papel, que es el encabezado más alto.
+    for (const qs of [bank.slice(0, 4), [pizza, pizza, pizza, pizza], [chocolate, chocolate, chocolate, chocolate]]) {
+      assert.equal(pages(await renderQuizPdf(asQuiz(qs), { groupLabel: '3.º A', supportField: true })), 1, qs.map((q) => q.visual?.theme).join(','));
+    }
   });
 });
 
