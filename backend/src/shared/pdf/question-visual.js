@@ -11,8 +11,9 @@
 import { parseQuestionVisual } from '../../modules/assessments/question-visual.domain.js';
 
 export const FRACTION_BAR_HEIGHT = 30;
-export const FRACTION_CIRCLE_SIZE = 96;
-export const CHOCOLATE_CELL = 30;
+// Tamaños pensados para ir a la derecha de las opciones: 4 preguntas con dibujo caben en 1 hoja Carta.
+export const FRACTION_CIRCLE_SIZE = 76;
+export const CHOCOLATE_CELL = 26;
 const MAX_WIDTH = 300;
 const CHOCOLATE_MAX_COLUMNS = 6;
 
@@ -20,6 +21,24 @@ const CHOCOLATE_MAX_COLUMNS = 6;
 export function chocolateGrid(parts) {
   const rows = parts > CHOCOLATE_MAX_COLUMNS ? 2 : 1;
   return { columns: Math.ceil(parts / rows), rows };
+}
+
+/**
+ * Pizza, pastel y chocolate son angostos: van a un lado del enunciado y las opciones.
+ * La tira `plain` es ancha y va debajo del enunciado.
+ */
+export function isSideVisual(visual) {
+  const v = parseQuestionVisual(visual);
+  return Boolean(v && (v.type === 'fraction_circle' || v.theme === 'chocolate'));
+}
+
+/** Ancho que ocupa el gráfico (0 si no hay). */
+export function questionVisualWidth(visual, maxWidth = MAX_WIDTH) {
+  const v = parseQuestionVisual(visual);
+  if (!v) return 0;
+  if (v.type === 'fraction_circle') return FRACTION_CIRCLE_SIZE;
+  if (v.theme === 'chocolate') return chocolateGrid(v.parts).columns * CHOCOLATE_CELL;
+  return Math.min(maxWidth, MAX_WIDTH);
 }
 
 /** Alto que ocupa el gráfico (0 si no hay). */
@@ -63,7 +82,7 @@ function drawChocolate(doc, v, x, y) {
       doc.undash().restore();
     } else {
       doc.lineWidth(1.4).roundedRect(cx + gap, cy + gap, c - 2 * gap, c - 2 * gap, 3).stroke('black');
-      doc.lineWidth(0.7).roundedRect(cx + gap + 5, cy + gap + 5, c - 2 * gap - 10, c - 2 * gap - 10, 2).stroke('black');
+      doc.lineWidth(0.7).roundedRect(cx + gap + 4, cy + gap + 4, c - 2 * gap - 8, c - 2 * gap - 8, 2).stroke('black');
     }
   }
   return rows * c;
@@ -103,7 +122,7 @@ function drawCircle(doc, v, x, y) {
     const a = sliceAngle(i, v.parts);
     doc.moveTo(cx, cy).lineTo(cx + r * Math.cos(a), cy + r * Math.sin(a)).stroke('black');
   }
-  const s = v.parts > 4 ? 7 : 10;
+  const s = v.parts > 4 ? 6 : 8;
   for (let i = 0; i < v.shaded; i += 1) {
     const mid = (sliceAngle(i, v.parts) + sliceAngle(i + 1, v.parts)) / 2;
     const tx = cx + r * 0.55 * Math.cos(mid);
