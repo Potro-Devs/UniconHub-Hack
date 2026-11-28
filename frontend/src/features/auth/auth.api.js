@@ -8,6 +8,8 @@ const noAuth = { auth: false };
 export const authApi = {
   login: (email, password) => apiClient.post('/auth/login', { email, password }, noAuth),
   quickLoginStatus: () => apiClient.get('/auth/quick-login', noAuth),
+  /** Marcas de demostración para la franja del login: `[{ name, logoUrl }]`. */
+  demoSponsors: () => apiClient.get('/demo-sponsors', noAuth),
   quickLoginTeacher: () => apiClient.post('/auth/quick-login/teacher', undefined, noAuth),
   quickLoginDirector: () => apiClient.post('/auth/quick-login/director', undefined, noAuth),
   quickLoginStudent: () => apiClient.post('/auth/quick-login/student', undefined, noAuth),

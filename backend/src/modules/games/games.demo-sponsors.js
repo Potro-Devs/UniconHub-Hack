@@ -45,6 +45,18 @@ export const demoSponsorLogoUrl = (logo) => (logo ? `${DEMO_SPONSORS_URL}/${enco
 export function createDemoSponsorAssetsRouter({ dir, overrides }) {
   const allowed = new Set([...overrides.values()].map((entry) => entry.logo));
   const router = Router();
+  // Lista pública (sin sesión) para la franja de patrocinadores del login: nombre + logo, sin repetir.
+  router.get('/', (_req, res) => {
+    const seen = new Set();
+    const sponsors = [];
+    for (const { name, logo } of overrides.values()) {
+      if (!logo || seen.has(logo)) continue;
+      seen.add(logo);
+      sponsors.push({ name, logoUrl: demoSponsorLogoUrl(logo) });
+    }
+    res.set('Cache-Control', 'public, max-age=300');
+    res.json({ data: sponsors, meta: { demo: true } });
+  });
   router.get('/:file', (req, res, next) => {
     const { file } = req.params;
     if (!dir || !allowed.has(file)) return next();

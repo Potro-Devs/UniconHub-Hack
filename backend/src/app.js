@@ -11,7 +11,9 @@ import { createGamesRouter } from './modules/games/games.routes.js';
 import { createDemoSponsorAssetsRouter, loadDemoSponsors } from './modules/games/games.demo-sponsors.js';
 import { createInterventionsRouter } from './modules/interventions/interventions.routes.js';
 import { createPaperModeRouter } from './modules/paper-mode/paper-mode.routes.js';
+import { createMobileDeliveryMiddleware } from './modules/mobile-sync/mobile-sync.middleware.js';
 import { createTutoringRouter } from './modules/tutoring/tutoring.routes.js';
+import { createMobileScansRouter } from './modules/mobile-scans/mobile-scans.routes.js';
 import { installFrontend } from './shared/middleware/serveFrontend.js';
 import { createRequireAuth } from './shared/middleware/authenticate.js';
 import { createErrorHandler, notFoundHandler } from './shared/middleware/errorHandler.js';
@@ -22,13 +24,14 @@ import { createErrorHandler, notFoundHandler } from './shared/middleware/errorHa
  *
  * @param {{ db: import('node:sqlite').DatabaseSync, config?: object, logger?: Console }} deps
  */
-export function createApp({ db, config = env, logger = console, now }) {
+export function createApp({ db, config = env, logger = console, now, scanFetch, scanTimeoutMs }) {
   const app = express();
   app.disable('x-powered-by');
   app.use(cors({ origin: config.corsOrigin }));
-  app.use(express.json({ limit: '100kb' }));
-
   const requireAuth = createRequireAuth({ secret: config.jwtSecret });
+  app.use('/api/v1/mobile/scans', createMobileScansRouter({ config, requireAuth, fetchImpl: scanFetch, timeoutMs: scanTimeoutMs }));
+  app.use(express.json({ limit: '100kb' }));
+  app.use('/api/v1', createMobileDeliveryMiddleware({ db, requireAuth }));
 
   /**
    * Endpoint base de verificación de salud del servicio.

@@ -31,6 +31,7 @@ export function LoginScreen() {
   const [error, setError] = useState(null);
   const [pending, setPending] = useState(null); // 'login' | 'teacher' | 'student' | 'director'
   const [quickLoginEnabled, setQuickLoginEnabled] = useState(false);
+  const [sponsors, setSponsors] = useState([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -38,6 +39,10 @@ export function LoginScreen() {
       .quickLoginStatus()
       .then((status) => !cancelled && setQuickLoginEnabled(Boolean(status?.enabled)))
       .catch(() => !cancelled && setQuickLoginEnabled(false));
+    authApi
+      .demoSponsors()
+      .then((list) => !cancelled && setSponsors(Array.isArray(list) ? list : []))
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -99,6 +104,11 @@ export function LoginScreen() {
         <p className="welcome-privacy">Un espacio seguro para aprender, sin prisas ni comparaciones.</p>
       </div>
     </main>
+    {sponsors.length > 0 && <footer className="login-sponsors" aria-label="Patrocinadores de contenido educativo">
+      <span>Juegos de práctica posibles gracias a</span>
+      <ul>{sponsors.map((s) => <li key={s.logoUrl}><img src={s.logoUrl} alt={s.name} loading="lazy" /></li>)}</ul>
+      <small>Demostración · sin convenio real</small>
+    </footer>}
     <Toast message={toast} />
   </div>;
 }
