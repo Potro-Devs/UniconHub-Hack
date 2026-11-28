@@ -232,6 +232,7 @@ export function createAssessmentsService({ repository, groupsRepository, transac
           description: input.description,
           skillId,
           grade: input.grade,
+          aiAssisted: input.aiAssisted,
         });
         repository.replaceQuizQuestions(quizId, input.questions);
         return toQuizDetailDto(repository.findQuizById(quizId), repository.listQuizQuestions(quizId), auth.sub);
@@ -259,6 +260,7 @@ export function createAssessmentsService({ repository, groupsRepository, transac
           description: input.description,
           skillId,
           grade: input.grade,
+          aiAssisted: input.aiAssisted,
         });
         repository.replaceQuizQuestions(id, input.questions);
         return toQuizDetailDto(repository.findQuizById(id), repository.listQuizQuestions(id), auth.sub);

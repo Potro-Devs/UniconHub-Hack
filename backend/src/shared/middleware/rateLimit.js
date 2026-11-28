@@ -51,5 +51,10 @@ export function createRateLimit({
     return next();
   };
   middleware.reset = (id) => hits.delete(id);
+  /** Intentos que le quedan a una llave en la ventana actual (sin consumir ninguno). */
+  middleware.remaining = (id) => {
+    const entry = hits.get(id);
+    return !entry || now() >= entry.resetAt ? max : Math.max(0, max - entry.count);
+  };
   return middleware;
 }

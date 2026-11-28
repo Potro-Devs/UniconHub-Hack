@@ -20,9 +20,12 @@ import { createErrorHandler, notFoundHandler } from './shared/middleware/errorHa
  * Crea la aplicación Express. Recibe la conexión y la configuración para poder probarla
  * con una base en memoria.
  *
- * @param {{ db: import('node:sqlite').DatabaseSync, config?: object, logger?: Console }} deps
+ * `aiClient` (cliente de Claude) se inyecta: `server.js` crea el real y las pruebas pasan uno falso.
+ * Sin él, los borradores con IA quedan deshabilitados.
+ *
+ * @param {{ db: import('node:sqlite').DatabaseSync, config?: object, logger?: Console, aiClient?: object | null }} deps
  */
-export function createApp({ db, config = env, logger = console, now }) {
+export function createApp({ db, config = env, logger = console, now, aiClient = null }) {
   const app = express();
   app.disable('x-powered-by');
   app.use(cors({ origin: config.corsOrigin }));
@@ -45,7 +48,7 @@ export function createApp({ db, config = env, logger = console, now }) {
   app.use('/api/v1/auth', createAuthRouter({ db, config, requireAuth, secretLimit }));
   app.use('/api/v1/groups', createGroupsRouter({ db, requireAuth, onSecretReset: secretLimit.resetStudent }));
   app.use('/api/v1/curriculum', createCurriculumRouter({ db, requireAuth }));
-  app.use('/api/v1/assessments', createAssessmentsRouter({ db, requireAuth }));
+  app.use('/api/v1/assessments', createAssessmentsRouter({ db, requireAuth, aiClient, config, logger }));
   app.use('/api/v1/paper', createPaperModeRouter({ db, requireAuth }));
   app.use('/api/v1/diagnostics', createDiagnosticsRouter({ db, requireAuth }));
   // `now` permite fijar la fecha en pruebas (próxima sesión del CTE); por defecto, la fecha real.

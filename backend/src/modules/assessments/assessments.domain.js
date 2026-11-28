@@ -81,6 +81,12 @@ export function findHintsRevealingAnswer(hints, correctAnswerText) {
     .filter((level) => level != null);
 }
 
+/** ¿Hay dos opciones con el mismo texto (ignorando mayúsculas, acentos y espacios)? */
+export function hasDuplicateOptions(texts) {
+  const normalized = texts.map(normalizeText);
+  return new Set(normalized).size !== normalized.length;
+}
+
 /**
  * Valida un reactivo completo: 3 pistas, una sola opción correcta, distractores
  * etiquetados con error típico y pistas que no revelan la respuesta.
@@ -418,6 +424,8 @@ export const MAX_PROMPT_LENGTH = 400;
 export const MAX_OPTION_TEXT_LENGTH = 160;
 export const MAX_FILL_ANSWER_LENGTH = 120;
 export const MAX_HINT_LENGTH = 240;
+export const MAX_ERROR_TAG_LENGTH = 60;
+export const HINT_LEVELS = 3;
 
 const cleanText = (value) => (typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '');
 
@@ -442,13 +450,20 @@ function parseQuizQuestion(raw, index) {
     );
   }
 
-  const hint = cleanText(raw.hint ?? '');
-  if (hint.length > MAX_HINT_LENGTH) {
+  // `hints` (3 niveles) o, por compatibilidad, una sola `hint` (nivel 1).
+  const rawHints = Array.isArray(raw.hints) ? raw.hints : [raw.hint ?? ''];
+  if (rawHints.length > HINT_LEVELS) {
+    throw invalid(`La pregunta ${index + 1} admite como máximo ${HINT_LEVELS} pistas.`, { field: 'hints', index });
+  }
+  const hints = Array.from({ length: HINT_LEVELS }, (_, i) => cleanText(rawHints[i] ?? ''));
+  if (hints.some((h) => h.length > MAX_HINT_LENGTH)) {
     throw invalid(
-      `La pista de la pregunta ${index + 1} no puede superar ${MAX_HINT_LENGTH} caracteres.`,
-      { field: 'hint', index },
+      `Las pistas de la pregunta ${index + 1} no pueden superar ${MAX_HINT_LENGTH} caracteres.`,
+      { field: 'hints', index },
     );
   }
+  const hint = hints[0];
+  const visual = parseQuestionVisual(raw.visual);
 
   if (questionType === 'multiple_choice') {
     if (!Array.isArray(raw.options) || raw.options.length < 2 || raw.options.length > 4) {
@@ -463,10 +478,22 @@ function parseQuizQuestion(raw, index) {
           optionIndex: optIdx,
         });
       }
+      const isCorrect = Boolean(opt?.isCorrect);
+      const errorTag = isCorrect ? '' : cleanText(opt?.errorTag ?? '');
+      const errorExplanation = isCorrect ? '' : cleanText(opt?.errorExplanation ?? '');
+      if (errorTag.length > MAX_ERROR_TAG_LENGTH || errorExplanation.length > MAX_HINT_LENGTH) {
+        throw invalid(`El error típico de la opción ${'ABCD'[optIdx]} en la pregunta ${index + 1} es demasiado largo.`, {
+          field: 'options',
+          index,
+          optionIndex: optIdx,
+        });
+      }
       return {
         label: 'ABCD'[optIdx],
         text,
-        isCorrect: Boolean(opt?.isCorrect),
+        isCorrect,
+        errorTag: errorTag || null,
+        errorExplanation: errorExplanation || null,
       };
     });
     const correctOptions = options.filter((o) => o.isCorrect);
@@ -476,12 +503,23 @@ function parseQuizQuestion(raw, index) {
         index,
       });
     }
+    // Barrera final (aunque el frontend falle): ninguna pista puede revelar la respuesta (AGENTS.md §4.6).
+    const revealing = findHintsRevealingAnswer(hints, correctOptions[0].text);
+    if (revealing.length > 0) {
+      throw new DomainError(
+        'HINT_REVEALS_ANSWER',
+        `Una pista de la pregunta ${index + 1} dice la respuesta. Cámbiala para que oriente sin revelarla.`,
+        { field: 'hints', index, levels: revealing },
+      );
+    }
     return {
       questionType,
       prompt,
       options,
       correctAnswer: correctOptions[0].text,
       hint,
+      hints,
+      visual,
     };
   }
 
@@ -503,6 +541,8 @@ function parseQuizQuestion(raw, index) {
       ],
       correctAnswer: answerText,
       hint,
+      hints,
+      visual,
     };
   }
 
@@ -520,6 +560,8 @@ function parseQuizQuestion(raw, index) {
     options: [],
     correctAnswer,
     hint,
+    hints,
+    visual,
   };
 }
 
@@ -567,7 +609,7 @@ export function parseQuizInput(body) {
   }
 
   const questions = body.questions.map((q, idx) => parseQuizQuestion(q, idx));
-  return { title, description, skillCode, grade, questions };
+  return { title, description, skillCode, grade, questions, aiAssisted: body.aiAssisted === true };
 }
 
 /**
@@ -707,6 +749,7 @@ export function toQuizSummaryDto(row, authUserId, groupContext = null) {
     origin,
     originType: row.origin_type,
     canEdit: origin === 'own',
+    aiAssisted: row.ai_assisted === 1,
     authorName: row.origin_type === 'system' ? 'Precargado por Axi' : (row.author_name ?? 'Docente de la escuela'),
     questionCount: Number(row.question_count ?? 0),
     questionTypeCounts: {
@@ -738,6 +781,8 @@ export function toQuizDetailDto(row, questionRows, authUserId, groupContext = nu
       options,
       correctAnswer: q.correct_answer,
       hint: q.hint ?? '',
+      hints: [q.hint ?? '', q.hint_2 ?? '', q.hint_3 ?? ''],
+      visual: parseQuestionVisual(q.visual),
     };
   });
 
