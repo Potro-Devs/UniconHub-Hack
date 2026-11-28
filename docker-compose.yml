@@ -17,6 +17,9 @@ services:
       # Solo demo: marcas de los juegos patrocinados desde la carpeta ./demo-sponsors del servidor
       # (patrocinadores.json + logos). Si está vacía, se usa "Marca patrocinadora de ejemplo".
       DEMO_SPONSORS_DIR: /demo-sponsors
+      # Opcional: lectura de hojas con Gemini desde la app móvil. La clave vive solo en el .env del servidor.
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
     volumes:
       - axi-data:/data
       - ./demo-sponsors:/demo-sponsors:ro

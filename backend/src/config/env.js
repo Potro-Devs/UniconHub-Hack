@@ -82,6 +82,16 @@ export function loadConfig(source = process.env) {
         max: Number(source.AUTH_SECRET_ATTEMPTS_MAX || 8),
       },
     },
+    // IA opcional: la lectura móvil usa Gemini. Las claves solo viven en el servidor.
+    // Prohibido enviar nombres reales o `internal_folio` (AGENTS.md §3, Eje 2).
+    ai: {
+      provider: 'gemini',
+      geminiApiKey: source.GEMINI_API_KEY || '',
+      geminiModel: source.GEMINI_MODEL || 'gemini-4-hydrogen',
+      anthropicApiKey: source.ANTHROPIC_API_KEY || '',
+      model: source.ANTHROPIC_MODEL || 'claude-opus-5-5',
+      enabled: Boolean(source.GEMINI_API_KEY),
+    },
   };
 }
 
