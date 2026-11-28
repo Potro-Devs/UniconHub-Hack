@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { APP_NAME, COLORS, KID_COLORS } from '@/config/brand';
 import { Mascot } from '@/features/mascot';
@@ -6,6 +7,7 @@ import { buttonStyle, mutedText } from '@/shared/styles/ui';
 import { useAppUi } from '@/shared/state/AppUiContext';
 import { useReducedMotion } from '@/shared/hooks/useReducedMotion';
 import { useSpeech } from '@/shared/hooks/useSpeech';
+import { FOCUSABLE_SELECTOR, getFocusTrapTarget } from './achievementsAlbum.logic';
 import { StudentProgressState, studentCard, studentDate } from './StudentProgressState';
 import { useStudentProgress } from './useStudentProgress';
 
@@ -13,8 +15,8 @@ const AXI_COLORS = [['rosa', 'Rosa'], ['azul', 'Azul'], ['amarillo', 'Amarillo']
 const CELEBRATION_MS = 3000; // §4.7: máximo 3 segundos
 
 const SIZES = {
-  large: { label: 'Un gran paso', bg: KID_COLORS.warm, fg: KID_COLORS['warm-ink'], border: '#F3D27A' },
-  medium: { label: 'Tu avance', bg: KID_COLORS['reading-bg'], fg: KID_COLORS['reading-ink'], border: '#8DC8BB' },
+  large: { label: 'Un gran paso', bg: KID_COLORS.warm, fg: KID_COLORS['warm-ink'], border: KID_COLORS['warm-border'] },
+  medium: { label: 'Tu avance', bg: KID_COLORS['reading-bg'], fg: KID_COLORS['reading-ink'], border: COLORS.playfulTealBorder },
   small: { label: 'Un paso más', bg: KID_COLORS['mission-bg'], fg: KID_COLORS.primary, border: KID_COLORS['mission-border'] },
 };
 const STAR = 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z';
@@ -55,7 +57,10 @@ export function StudentAchievementsScreen() {
   const selected = stickers.find((s) => s.id === openId) ?? null;
 
   const open = (id, event) => { returnFocusRef.current = event.currentTarget; setOpenId(id); };
-  const close = useCallback(() => { setOpenId(null); returnFocusRef.current?.focus(); }, []);
+  const close = useCallback(() => {
+    setOpenId(null);
+    requestAnimationFrame(() => returnFocusRef.current?.focus());
+  }, []);
 
   return <div className="kid-page kid-collection student-real-data achievements-album">
     <div className="album-head">
@@ -104,23 +109,54 @@ function StickerCelebration({ sticker: s, axiColor, onClose }) {
   const { sound, setSound } = useAppUi();
   const { supported, speak, stop } = useSpeech();
   const [playing, setPlaying] = useState(!reducedMotion);
+  const dialogRef = useRef(null);
   const closeRef = useRef(null);
   const speech = `${s.copy.headline} ${s.description ?? ''} ${APP_NAME} dice: ${s.copy.says}`;
 
   useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const root = document.getElementById('root');
+    const prevInert = root?.inert ?? false;
+    if (root) root.inert = true;
+
     closeRef.current?.focus({ preventScroll: true });
     const timer = setTimeout(() => setPlaying(false), CELEBRATION_MS);
-    const onKey = (event) => { if (event.key === 'Escape') onClose(); };
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (event.key === 'Tab') {
+        const dialog = dialogRef.current;
+        if (!dialog) return;
+        const focusables = Array.from(dialog.querySelectorAll(FOCUSABLE_SELECTOR));
+        event.preventDefault();
+        const next = getFocusTrapTarget(focusables, document.activeElement, event.shiftKey);
+        (next ?? dialog).focus({ preventScroll: true });
+      }
+    };
     window.addEventListener('keydown', onKey);
-    return () => { clearTimeout(timer); window.removeEventListener('keydown', onKey); };
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prevOverflow;
+      if (root) root.inert = prevInert;
+    };
   }, [onClose]);
+  useEffect(() => {
+    if (!playing && dialogRef.current && !dialogRef.current.contains(document.activeElement)) {
+      closeRef.current?.focus({ preventScroll: true });
+    }
+  }, [playing]);
   useEffect(() => {
     if (sound) speak(speech, `achievement-${s.id}`, { toggle: false }); else stop();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sound]);
   useEffect(() => () => stop(), [stop]);
 
-  return <div className={`album-celebrate ${playing ? 'is-playing' : ''}`} role="dialog" aria-modal="true" aria-labelledby="album-cel-title">
+  return createPortal(<div ref={dialogRef} tabIndex={-1} className={`album-celebrate ${playing ? 'is-playing' : ''}`} role="dialog" aria-modal="true" aria-labelledby="album-cel-title">
     {playing && <button type="button" className="album-ctl album-skip" onClick={() => { setPlaying(false); closeRef.current?.focus({ preventScroll: true }); }}>Saltar animación</button>}
     {supported && <button type="button" className="album-ctl album-sound" aria-pressed={sound} onClick={() => setSound((v) => !v)}>
       <StickerIcon paths={['M4 9h4l5-4v14l-5-4H4z', sound ? 'M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12' : 'M16 9.5l5 5M21 9.5l-5 5']} size={20} color="currentColor" />
@@ -147,5 +183,5 @@ function StickerCelebration({ sticker: s, axiColor, onClose }) {
         </div>
       </div>
     </div>
-  </div>;
+  </div>, document.body);
 }

@@ -23,6 +23,9 @@ export const COLORS = {
   primaryAccent: 'oklch(0.54 0.2 268)',
   celebrationBg: '#FACC15',
   celebrationFg: '#18203A',
+  celebrationBackdrop: '#1E1A4D',
+  celebrationShadow: '#B8920B',
+  celebrationText: '#ECE9FF',
   lilacSoftBg: '#F3E8FF',
   lilacSoftFg: '#581C87',
   surface: '#FFFFFF',
@@ -60,7 +63,7 @@ export const KID_COLORS = {
   primary: '#4D43AD', 'primary-dark': '#332B82', muted: COLORS.muted,
   ink: COLORS.ink, border: '#D9D7E7', 'mission-bg': '#ECE8FF',
   'mission-border': '#D5D0F5', sun: '#F3AD30', warm: '#FFF1CC',
-  'warm-ink': '#805615', 'reading-bg': '#D0F0E8', 'reading-ink': '#226251',
+  'warm-ink': '#805615', 'warm-border': '#F3D27A', 'reading-bg': '#D0F0E8', 'reading-ink': '#226251',
 };
 
 /** Dibujos de los reactivos de fracciones (pizza, pastel, chocolate). En papel van solo con contorno. */
