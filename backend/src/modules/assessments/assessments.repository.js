@@ -3,6 +3,7 @@
  * Las listas de ids se pasan como JSON y se expanden con `json_each(?)` (sin concatenar SQL).
  * Nunca selecciona `internal_folio`.
  */
+import { serializeQuestionVisual } from './question-visual.domain.js';
 
 const QUESTION_COLUMNS = `q.id, q.grade, q.content_id, q.stem, q.hint_1, q.hint_2, q.hint_3, q.difficulty, q.visual,
   s.code AS skill_code, s.name AS skill_name`;
@@ -97,7 +98,7 @@ export function createAssessmentsRepository(db) {
     listVisibleQuizzes: db.prepare(`
       SELECT
         qz.id, qz.school_id, qz.created_by, qz.origin_type, qz.title, qz.description,
-        qz.grade, qz.created_at, qz.updated_at,
+        qz.grade, qz.ai_assisted, qz.created_at, qz.updated_at,
         s.code AS skill_code, s.name AS skill_name,
         u.full_name AS author_name,
         COUNT(qq.id) AS question_count,
@@ -114,7 +115,7 @@ export function createAssessmentsRepository(db) {
     findQuizById: db.prepare(`
       SELECT
         qz.id, qz.school_id, qz.created_by, qz.origin_type, qz.title, qz.description,
-        qz.grade, qz.created_at, qz.updated_at,
+        qz.grade, qz.ai_assisted, qz.created_at, qz.updated_at,
         s.code AS skill_code, s.name AS skill_name,
         u.full_name AS author_name
       FROM quizzes qz
@@ -122,7 +123,7 @@ export function createAssessmentsRepository(db) {
       LEFT JOIN users u ON u.id = qz.created_by
       WHERE qz.id = ?`),
     listQuizQuestions: db.prepare(`
-      SELECT id, quiz_id, position, question_type, prompt, options_json, correct_answer, hint
+      SELECT id, quiz_id, position, question_type, prompt, options_json, correct_answer, hint, hint_2, hint_3, visual
       FROM quiz_questions
       WHERE quiz_id = ?
       ORDER BY position ASC`),
@@ -143,16 +144,18 @@ export function createAssessmentsRepository(db) {
           WHERE h2.student_id = h.student_id AND h2.skill_id = h.skill_id
         )`),
     insertQuiz: db.prepare(`
-      INSERT INTO quizzes (school_id, created_by, origin_type, title, description, skill_id, grade)
-      VALUES (?, ?, 'teacher', ?, ?, ?, ?)`),
+      INSERT INTO quizzes (school_id, created_by, origin_type, title, description, skill_id, grade, ai_assisted)
+      VALUES (?, ?, 'teacher', ?, ?, ?, ?, ?)`),
     updateQuiz: db.prepare(`
       UPDATE quizzes
-      SET title = ?, description = ?, skill_id = ?, grade = ?, updated_at = datetime('now')
+      SET title = ?, description = ?, skill_id = ?, grade = ?, ai_assisted = MAX(ai_assisted, ?), updated_at = datetime('now')
       WHERE id = ?`),
     deleteQuizQuestions: db.prepare('DELETE FROM quiz_questions WHERE quiz_id = ?'),
     insertQuizQuestion: db.prepare(`
-      INSERT INTO quiz_questions (quiz_id, position, question_type, prompt, options_json, correct_answer, hint)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`),
+      INSERT INTO quiz_questions (quiz_id, position, question_type, prompt, options_json, correct_answer, hint, hint_2, hint_3, visual)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    // Solo para comparar en el servidor (datos personales en el texto de la docente); nunca sale a la IA.
+    studentNamesOfSchool: db.prepare('SELECT first_names, last_names FROM students WHERE school_id = ?'),
   };
 
   const json = (values) => JSON.stringify(values);
@@ -189,11 +192,15 @@ export function createAssessmentsRepository(db) {
     findSkillIdByCode: (code) => statements.findSkillIdByCode.get(code)?.id ?? null,
     listAllSkills: () => statements.listAllSkills.all(),
     listGroupLatestMastery: (groupId, schoolId) => statements.listGroupLatestMastery.all(groupId, schoolId),
-    insertQuiz: ({ schoolId, createdBy, title, description, skillId, grade }) =>
-      Number(statements.insertQuiz.run(schoolId, createdBy, title, description, skillId, grade).lastInsertRowid),
-    updateQuiz: ({ id, title, description, skillId, grade }) => {
-      statements.updateQuiz.run(title, description, skillId, grade, id);
+    insertQuiz: ({ schoolId, createdBy, title, description, skillId, grade, aiAssisted = false }) =>
+      Number(
+        statements.insertQuiz.run(schoolId, createdBy, title, description, skillId, grade, aiAssisted ? 1 : 0).lastInsertRowid,
+      ),
+    // Una vez asistido por IA, el cuestionario queda marcado aunque después se edite a mano.
+    updateQuiz: ({ id, title, description, skillId, grade, aiAssisted = false }) => {
+      statements.updateQuiz.run(title, description, skillId, grade, aiAssisted ? 1 : 0, id);
     },
+    listStudentNamesOfSchool: (schoolId) => statements.studentNamesOfSchool.all(schoolId),
     replaceQuizQuestions: (quizId, questions) => {
       statements.deleteQuizQuestions.run(quizId);
       questions.forEach((q, idx) => {
@@ -204,7 +211,10 @@ export function createAssessmentsRepository(db) {
           q.prompt,
           JSON.stringify(q.options ?? []),
           q.correctAnswer,
-          q.hint ?? '',
+          q.hints?.[0] ?? q.hint ?? '',
+          q.hints?.[1] ?? '',
+          q.hints?.[2] ?? '',
+          serializeQuestionVisual(q.visual),
         );
       });
     },

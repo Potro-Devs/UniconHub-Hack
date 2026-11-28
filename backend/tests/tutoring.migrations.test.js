@@ -29,6 +29,8 @@ function existingMainDatabase() {
   return db;
 }
 
+const sameColumns = (row, reference) => Object.fromEntries(Object.keys(reference).map((k) => [k, row[k]]));
+
 /** Migraciones de tutorías aplicadas (ignora las que vengan después, como 007 u 008). */
 const tutoringOnly = (applied) => applied.filter((name) => /^00[56]_/.test(name));
 
@@ -38,8 +40,9 @@ test('migración de tutorías conserva cuestionarios de main y es repetible', ()
     const quiz = db.prepare('SELECT * FROM quizzes').get();
     const question = db.prepare('SELECT * FROM quiz_questions').get();
     assert.deepEqual(tutoringOnly(runMigrations(db)), ['005_peer_tutoring.sql', '006_tutoring_tutor_set_null.sql']);
-    assert.deepEqual(db.prepare('SELECT * FROM quizzes').get(), quiz);
-    assert.deepEqual(db.prepare('SELECT * FROM quiz_questions').get(), question);
+    // Migraciones posteriores (p. ej. 012) agregan columnas: se comparan solo las que ya existían.
+    assert.deepEqual(sameColumns(db.prepare('SELECT * FROM quizzes').get(), quiz), sameColumns(quiz, quiz));
+    assert.deepEqual(sameColumns(db.prepare('SELECT * FROM quiz_questions').get(), question), sameColumns(question, question));
     db.exec("INSERT INTO tutoring_sessions (group_id, skill_id, created_by, note) VALUES (1, 1, 1, 'Sesión ficticia')");
     assert.deepEqual(runMigrations(db), []);
     assert.equal(db.prepare('SELECT note FROM tutoring_sessions').get().note, 'Sesión ficticia');

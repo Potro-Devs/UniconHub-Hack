@@ -13,12 +13,12 @@ describe('assessments.logic · constructor de cuestionarios', () => {
   test('switchQuestionType conserva enunciado y pista al cambiar entre Kahoot types', () => {
     const mc = createEmptyQuestion('multiple_choice');
     mc.prompt = '¿La mitad de 10 es 5?';
-    mc.hint = 'Divide entre dos.';
+    mc.hints = ['Divide entre dos.', '', ''];
 
     const tf = switchQuestionType(mc, 'true_false');
     assert.equal(tf.questionType, 'true_false');
     assert.equal(tf.prompt, '¿La mitad de 10 es 5?');
-    assert.equal(tf.hint, 'Divide entre dos.');
+    assert.deepEqual(tf.hints, ['Divide entre dos.', '', '']);
     assert.equal(tf.correctAnswer, 'Verdadero');
     assert.equal(tf.options.length, 2);
 

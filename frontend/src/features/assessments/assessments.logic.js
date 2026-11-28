@@ -12,6 +12,11 @@ export const SKILL_OPTIONS = [
 
 export const GRADE_OPTIONS = [1, 2, 3, 4, 5, 6];
 
+/** Grado desde el que se trabaja cada habilidad (igual que `SKILL_GRADE_RANGE` del backend). */
+const SKILL_FIRST_GRADE = { fractions: 3, multiplication: 2 };
+export const skillFitsGrade = (skillCode, grade) => Number(grade) >= (SKILL_FIRST_GRADE[skillCode] ?? 1);
+export const skillFirstGrade = (skillCode) => SKILL_FIRST_GRADE[skillCode] ?? 1;
+
 export const QUESTION_TYPE_META = {
   multiple_choice: { code: 'multiple_choice', label: 'Opción múltiple', short: 'Opción múltiple' },
   true_false: { code: 'true_false', label: 'Verdadero o falso', short: 'V / F' },
@@ -32,6 +37,27 @@ export const ORIGIN_LABELS = {
   preloaded: `Precargado por ${APP_NAME}`,
 };
 
+export const HINT_LEVEL_LABELS = [
+  'Pista 1 · qué observar',
+  'Pista 2 · un paso',
+  'Pista 3 · ejemplo con otros datos',
+];
+
+/** Motivos de revisión de un borrador con IA, en lenguaje para la docente. */
+export const AI_REVIEW_LABELS = {
+  HINT_REVEALS_ANSWER: 'Una pista podría revelar la respuesta.',
+  VISUAL_REMOVED: 'Se quitó el dibujo porque no era válido para esta pregunta.',
+  UNKNOWN_ERROR_TAG: 'Algún error típico no está en el catálogo de la habilidad.',
+};
+
+const EMPTY_HINTS = () => ['', '', ''];
+const clean = (text) => (text ?? '').trim().replace(/\s+/g, ' ');
+/** Pistas de una pregunta (3 niveles); los cuestionarios viejos solo traen `hint`. */
+const hintsOf = (q) => {
+  const hints = Array.isArray(q.hints) ? q.hints : [q.hint ?? ''];
+  return [0, 1, 2].map((i) => hints[i] ?? '');
+};
+
 let uidCounter = 1;
 const nextUid = () => `q-${Date.now()}-${uidCounter++}`;
 
@@ -40,7 +66,8 @@ export function createEmptyQuestion(questionType = 'multiple_choice') {
     uid: nextUid(),
     questionType,
     prompt: '',
-    hint: '',
+    hints: EMPTY_HINTS(),
+    visual: null,
   };
 
   if (questionType === 'true_false') {
@@ -64,12 +91,13 @@ export function createEmptyQuestion(questionType = 'multiple_choice') {
 
   return {
     ...base,
-    options: [
-      { label: 'A', text: '', isCorrect: true },
-      { label: 'B', text: '', isCorrect: false },
-      { label: 'C', text: '', isCorrect: false },
-      { label: 'D', text: '', isCorrect: false },
-    ],
+    options: ['A', 'B', 'C', 'D'].map((label, idx) => ({
+      label,
+      text: '',
+      isCorrect: idx === 0,
+      errorTag: null,
+      errorExplanation: '',
+    })),
     correctAnswer: '',
   };
 }
@@ -81,6 +109,8 @@ export function createEmptyQuizDraft(defaultGrade = 3) {
     description: '',
     skillCode: 'fractions',
     grade: defaultGrade >= 1 && defaultGrade <= 6 ? defaultGrade : 3,
+    aiAssisted: false,
+    contentReviewed: false,
     questions: [createEmptyQuestion('multiple_choice')],
   };
 }
@@ -92,45 +122,46 @@ export function quizDetailToDraft(quiz) {
     description: quiz.description ?? '',
     skillCode: quiz.skill?.code ?? 'fractions',
     grade: quiz.grade ?? 3,
+    aiAssisted: Boolean(quiz.aiAssisted),
+    contentReviewed: false,
     questions: (quiz.questions ?? []).map((q) => {
+      const common = { uid: nextUid(), prompt: q.prompt ?? '', hints: hintsOf(q), visual: q.visual ?? null };
       if (q.questionType === 'multiple_choice') {
         const padded = ['A', 'B', 'C', 'D'].map((label, idx) => {
           const existing = q.options?.[idx];
-          return existing
-            ? { label, text: existing.text ?? '', isCorrect: Boolean(existing.isCorrect) }
-            : { label, text: '', isCorrect: false };
+          return {
+            label,
+            text: existing?.text ?? '',
+            isCorrect: Boolean(existing?.isCorrect),
+            errorTag: existing?.errorTag ?? null,
+            errorExplanation: existing?.errorExplanation ?? '',
+          };
         });
         if (!padded.some((o) => o.isCorrect)) padded[0].isCorrect = true;
         return {
-          uid: nextUid(),
+          ...common,
           questionType: 'multiple_choice',
-          prompt: q.prompt ?? '',
           options: padded,
           correctAnswer: padded.find((o) => o.isCorrect)?.text ?? '',
-          hint: q.hint ?? '',
         };
       }
       if (q.questionType === 'true_false') {
         const answer = q.correctAnswer === 'Falso' ? 'Falso' : 'Verdadero';
         return {
-          uid: nextUid(),
+          ...common,
           questionType: 'true_false',
-          prompt: q.prompt ?? '',
           options: [
             { label: 'A', text: 'Verdadero', isCorrect: answer === 'Verdadero' },
             { label: 'B', text: 'Falso', isCorrect: answer === 'Falso' },
           ],
           correctAnswer: answer,
-          hint: q.hint ?? '',
         };
       }
       return {
-        uid: nextUid(),
+        ...common,
         questionType: 'fill_blank',
-        prompt: q.prompt ?? '',
         options: [],
         correctAnswer: q.correctAnswer ?? '',
-        hint: q.hint ?? '',
       };
     }),
   };
@@ -146,8 +177,71 @@ export function switchQuestionType(question, nextType) {
     ...fresh,
     uid: question.uid,
     prompt: question.prompt,
-    hint: question.hint,
+    hints: hintsOf(question),
+    visual: question.visual ?? null,
   };
+}
+
+/** ¿El constructor ya tiene algo escrito (para preguntar si reemplazar o agregar)? */
+export function draftHasContent(draft) {
+  return (draft.questions ?? []).some(
+    (q) => clean(q.prompt) || (q.questionType === 'multiple_choice' && (q.options ?? []).some((o) => clean(o.text))),
+  );
+}
+
+/**
+ * Pasa un borrador de IA (`POST /assessments/quizzes/ai-drafts`) al constructor.
+ * `mode`: 'replace' (cambia las preguntas) o 'append' (las agrega al final, sin las vacías).
+ * Nada se guarda: la docente revisa y da Guardar.
+ */
+export function mapAiDraftToBuilderDraft(current, aiDraft, mode = 'replace') {
+  const aiQuestions = (aiDraft.questions ?? []).map((q) => ({
+    uid: nextUid(),
+    questionType: 'multiple_choice',
+    prompt: q.prompt ?? '',
+    hints: hintsOf(q),
+    visual: q.visual ?? null,
+    options: ['A', 'B', 'C', 'D'].map((label, idx) => ({
+      label,
+      text: q.options?.[idx]?.text ?? '',
+      isCorrect: Boolean(q.options?.[idx]?.isCorrect),
+      errorTag: q.options?.[idx]?.errorTag ?? null,
+      errorExplanation: q.options?.[idx]?.errorExplanation ?? '',
+    })),
+    correctAnswer: q.options?.find((o) => o.isCorrect)?.text ?? '',
+    review: q.review?.status === 'needs_review' ? { problems: q.review.problems ?? [] } : null,
+  }));
+  const kept = mode === 'append' ? (current.questions ?? []).filter((q) => draftHasContent({ questions: [q] })) : [];
+  const questions = [...kept, ...aiQuestions];
+  return {
+    ...current,
+    title: clean(current.title) ? current.title : aiDraft.title ?? '',
+    skillCode: aiDraft.skillCode ?? current.skillCode,
+    grade: aiDraft.grade ?? current.grade,
+    aiAssisted: true,
+    contentReviewed: false,
+    questions: questions.length ? questions : [createEmptyQuestion('multiple_choice')],
+  };
+}
+
+/** Preguntas del borrador con IA que siguen marcadas para revisión (sin editar). */
+export function pendingReviewIndexes(draft) {
+  return (draft.questions ?? []).flatMap((q, idx) => (q.review ? [idx] : []));
+}
+
+/** Mensaje para la docente según el código de error del borrador con IA. */
+export function aiDraftErrorMessage(error) {
+  const code = error?.code;
+  if (code === 'AI_RATE_LIMITED') {
+    const minutes = Math.max(1, Math.ceil((error.details?.retryAfterSeconds ?? 60) / 60));
+    return `Ya usaste los borradores con IA disponibles. Podrás pedir otro en unos ${minutes} min; mientras, puedes seguir a mano.`;
+  }
+  if (code === 'AI_TIMEOUT' || error?.name === 'TimeoutError') return 'La IA tardó demasiado. Intenta con menos preguntas.';
+  if (code === 'PERSONAL_DATA_DETECTED') return 'Quita el nombre o folio del alumno del texto. Usa nombres inventados.';
+  if (code === 'SKILL_NOT_IN_GRADE') return error.message || 'Esa habilidad no se trabaja en el grado de tu grupo.';
+  if (code === 'AI_DRAFT_IN_PROGRESS') return 'Ya estás generando un borrador. Espera a que termine.';
+  if (code === 'AI_DISABLED') return 'La generación con IA no está configurada en este servidor.';
+  return error?.message || 'La IA no pudo preparar el borrador. Inténtalo de nuevo en un momento.';
 }
 
 /**
@@ -163,6 +257,17 @@ export function validateQuizDraft(draft) {
 
   if (!Array.isArray(draft.questions) || draft.questions.length === 0) {
     return { valid: false, error: 'Agrega al menos una pregunta al cuestionario.', focusIndex: 0 };
+  }
+  const pending = pendingReviewIndexes(draft);
+  if (pending.length > 0) {
+    return {
+      valid: false,
+      error: `Revisa la pregunta ${pending[0] + 1} marcada con «Revisar» antes de guardar.`,
+      focusIndex: pending[0],
+    };
+  }
+  if (draft.aiAssisted && !draft.contentReviewed) {
+    return { valid: false, error: 'Marca «Revisé el contenido» antes de guardar el borrador con IA.', focusIndex: null };
   }
   if (draft.questions.length < MIN_QUESTIONS_PER_QUIZ) {
     return {
@@ -184,7 +289,8 @@ export function validateQuizDraft(draft) {
       };
     }
 
-    const hint = (q.hint ?? '').trim().replace(/\s+/g, ' ');
+    const hints = hintsOf(q).map(clean);
+    const visual = q.visual ?? null;
 
     if (q.questionType === 'multiple_choice') {
       const filledOptions = (q.options ?? [])
@@ -203,6 +309,8 @@ export function validateQuizDraft(draft) {
         label: 'ABCD'[idx],
         text: opt.text,
         isCorrect: Boolean(opt.isCorrect),
+        errorTag: opt.isCorrect ? null : opt.errorTag ?? null,
+        errorExplanation: opt.isCorrect ? null : clean(opt.errorExplanation) || null,
       }));
 
       const correctCount = relabeled.filter((o) => o.isCorrect).length;
@@ -219,7 +327,8 @@ export function validateQuizDraft(draft) {
         prompt,
         options: relabeled,
         correctAnswer: relabeled.find((o) => o.isCorrect).text,
-        hint,
+        hints,
+        visual,
       });
     } else if (q.questionType === 'true_false') {
       const answer = q.correctAnswer === 'Falso' ? 'Falso' : 'Verdadero';
@@ -231,7 +340,8 @@ export function validateQuizDraft(draft) {
           { label: 'B', text: 'Falso', isCorrect: answer === 'Falso' },
         ],
         correctAnswer: answer,
-        hint,
+        hints,
+        visual,
       });
     } else {
       const correctAnswer = (q.correctAnswer ?? '').trim().replace(/\s+/g, ' ');
@@ -247,7 +357,8 @@ export function validateQuizDraft(draft) {
         prompt,
         options: [],
         correctAnswer,
-        hint,
+        hints,
+        visual,
       });
     }
   }
@@ -259,6 +370,7 @@ export function validateQuizDraft(draft) {
       description,
       skillCode: draft.skillCode,
       grade: Number(draft.grade),
+      aiAssisted: Boolean(draft.aiAssisted),
       questions: normalizedQuestions,
     },
   };

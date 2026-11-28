@@ -1,5 +1,7 @@
 import { apiClient } from '@/shared/api/client';
 
+const AI_DRAFT_TIMEOUT_MS = 100_000;
+
 /**
  * Cliente HTTP para Cuestionarios y constructor (`/api/v1/assessments/quizzes`).
  */
@@ -31,6 +33,23 @@ export const assessmentsApi = {
 
   updateQuiz(quizId, payload, options) {
     return apiClient.patch(`/assessments/quizzes/${quizId}`, payload, options);
+  },
+
+  /** `{ enabled, maxQuestions, remainingThisHour }`: nunca expone la llave ni el modelo. */
+  getAiDraftStatus(options) {
+    return apiClient.get('/assessments/quizzes/ai-drafts/status', options);
+  },
+
+  /**
+   * Borrador con IA (no se guarda nada). Devuelve `{ data, meta }`. Espera hasta 100 s y se
+   * puede cancelar con `signal`.
+   */
+  createAiDraft(body, { signal } = {}) {
+    const timeout = AbortSignal.timeout(AI_DRAFT_TIMEOUT_MS);
+    return apiClient.post('/assessments/quizzes/ai-drafts', body, {
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      withMeta: true,
+    });
   },
 
   exportQuizPdf(quizId, { groupId } = {}, options) {

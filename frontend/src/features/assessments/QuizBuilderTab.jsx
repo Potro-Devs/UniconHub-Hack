@@ -2,13 +2,17 @@ import { useMemo, useState } from 'react';
 import { APP_NAME, COLORS } from '@/config/brand';
 import { FormMessage } from '@/shared/components/FormMessage';
 import { InterfaceIcon } from '@/shared/components/InterfaceIcon';
+import { QuestionVisual } from '@/shared/components/QuestionVisual';
 import { buttonStyle } from '@/shared/styles/ui';
 import {
+  AI_REVIEW_LABELS,
   GRADE_OPTIONS,
+  HINT_LEVEL_LABELS,
   MIN_QUESTIONS_PER_QUIZ,
   QUESTION_TYPE_META,
   SKILL_OPTIONS,
   createEmptyQuestion,
+  pendingReviewIndexes,
   summarizeOwnQuizzes,
   switchQuestionType,
   validateQuizDraft,
@@ -41,11 +45,14 @@ export function QuizBuilderTab({
   onEditOwnQuiz,
   onExportPdf,
   exportingId,
+  aiPanel = null,
 }) {
   const [localError, setLocalError] = useState('');
 
   const safeIndex = Math.min(activeIndex, Math.max(0, draft.questions.length - 1));
   const activeQuestion = draft.questions[safeIndex] ?? draft.questions[0];
+
+  const pendingReview = pendingReviewIndexes(draft);
 
   const ownSummary = useMemo(() => summarizeOwnQuizzes(ownQuizzes), [ownQuizzes]);
 
@@ -125,6 +132,21 @@ export function QuizBuilderTab({
         options: nextOptions,
         correctAnswer: correct?.text ?? '',
       };
+    });
+  };
+
+  const handleOptionError = (optIdx, errorExplanation) => {
+    updateQuestionAt(safeIndex, (q) => ({
+      ...q,
+      options: q.options.map((opt, idx) => (idx === optIdx ? { ...opt, errorExplanation } : opt)),
+    }));
+  };
+
+  const handleHint = (level, text) => {
+    updateQuestionAt(safeIndex, (q) => {
+      const hints = [...(q.hints ?? ['', '', ''])];
+      hints[level] = text;
+      return { ...q, hints };
     });
   };
 
@@ -290,6 +312,8 @@ export function QuizBuilderTab({
             </div>
           </section>
 
+          {aiPanel}
+
           {/* Tira de preguntas estilo Kahoot! */}
           <section className="qb-panel" aria-label="Preguntas del cuestionario">
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
@@ -320,9 +344,12 @@ export function QuizBuilderTab({
                     key={q.uid}
                     type="button"
                     onClick={() => setActiveIndex(idx)}
+                    aria-current={isActive ? 'true' : undefined}
+                    aria-label={`Pregunta ${idx + 1}, ${shortType}${q.review ? ', por revisar' : ''}`}
                     className={`qb-q-pill ${isActive ? 'is-active' : ''}`}
                   >
                     <span>{idx + 1} · {shortType}</span>
+                    {q.review && <span className="qb-review-badge" aria-hidden="true">⚑ Revisar</span>}
                   </button>
                 );
               })}
@@ -358,6 +385,26 @@ export function QuizBuilderTab({
                 </button>
               </div>
             </div>
+
+            {activeQuestion.review && (
+              <div className="qb-review-box" role="note">
+                <strong>⚑ Revisar esta pregunta del borrador con IA</strong>
+                <ul style={{ margin: 0, paddingLeft: '20px' }}>
+                  {(activeQuestion.review.problems ?? []).map((p) => (
+                    <li key={p}>{AI_REVIEW_LABELS[p] ?? 'Revisa el contenido.'}</li>
+                  ))}
+                </ul>
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => updateQuestionAt(safeIndex, { review: null })}
+                    style={buttonStyle('primary')}
+                  >
+                    Ya lo revisé
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Selector de tipo de pregunta */}
             <div className="qb-field">
@@ -400,6 +447,18 @@ export function QuizBuilderTab({
               />
             </div>
 
+            {activeQuestion.visual && (
+              <div className="qb-field">
+                <span className="qb-label">Dibujo de la pregunta (se ve igual en pantalla y en papel)</span>
+                <QuestionVisual visual={activeQuestion.visual} />
+                <div>
+                  <button type="button" onClick={() => updateQuestionAt(safeIndex, { visual: null })} style={buttonStyle('secondary')}>
+                    Quitar dibujo
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Respuestas por tipo */}
             {activeQuestion.questionType === 'multiple_choice' && (
               <div className="qb-field">
@@ -434,6 +493,24 @@ export function QuizBuilderTab({
                         className="qb-input"
                         style={{ background: '#fff' }}
                       />
+                      {!opt.isCorrect && (
+                        <>
+                          <label htmlFor={`qb-opt-error-${optIdx}`} className="qb-opt-error-label">
+                            Error típico (solo lo ves tú, opcional)
+                          </label>
+                          <input
+                            id={`qb-opt-error-${optIdx}`}
+                            type="text"
+                            maxLength={240}
+                            placeholder="¿Qué pensó quien elige esta opción?"
+                            value={opt.errorExplanation ?? ''}
+                            onChange={(e) => handleOptionError(optIdx, e.target.value)}
+                            className="qb-input"
+                            style={{ background: '#fff' }}
+                          />
+                          {opt.errorTag && <span className="qb-opt-error-tag">Código: {opt.errorTag}</span>}
+                        </>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -483,21 +560,27 @@ export function QuizBuilderTab({
               </div>
             )}
 
-            {/* Pista opcional */}
-            <div className="qb-field">
-              <label htmlFor="qb-hint-input" className="qb-label">
-                Pista de {APP_NAME} (opcional, sin revelar la respuesta)
-              </label>
-              <input
-                id="qb-hint-input"
-                type="text"
-                maxLength={240}
-                placeholder="Ej. Recuerda contar primero el total de partes iguales."
-                value={activeQuestion.hint}
-                onChange={(e) => updateQuestionAt(safeIndex, { hint: e.target.value })}
-                className="qb-input"
-              />
-            </div>
+            {/* Pistas graduadas (opcionales) */}
+            <fieldset className="qb-field qb-hints">
+              <legend className="qb-label">Pistas de {APP_NAME} (opcionales)</legend>
+              <span id="qb-hints-help" style={{ fontSize: '13px', color: COLORS.muted }}>
+                Ninguna pista debe decir la respuesta.
+              </span>
+              {HINT_LEVEL_LABELS.map((label, level) => (
+                <div key={label} className="qb-field">
+                  <label htmlFor={`qb-hint-input-${level}`} style={{ fontSize: '14px', fontWeight: 600 }}>{label}</label>
+                  <input
+                    id={`qb-hint-input-${level}`}
+                    type="text"
+                    maxLength={240}
+                    aria-describedby="qb-hints-help"
+                    value={activeQuestion.hints?.[level] ?? ''}
+                    onChange={(e) => handleHint(level, e.target.value)}
+                    className="qb-input"
+                  />
+                </div>
+              ))}
+            </fieldset>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '10px', paddingTop: '6px', borderTop: `1px solid ${COLORS.border}` }}>
               <button
@@ -540,6 +623,34 @@ export function QuizBuilderTab({
                 <span className="qb-metric-lbl">V/F y Completar</span>
               </div>
             </div>
+
+            {pendingReview.length > 0 && (
+              <div className="qb-review-pending">
+                Faltan por revisar:{' '}
+                {pendingReview.map((idx, i) => (
+                  <span key={idx}>
+                    {i > 0 && ', '}
+                    <button type="button" className="qb-link-btn" onClick={() => setActiveIndex(idx)}>
+                      pregunta {idx + 1}
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {draft.aiAssisted && (
+              <label className="qb-check">
+                <input
+                  type="checkbox"
+                  checked={Boolean(draft.contentReviewed)}
+                  onChange={(e) => {
+                    setLocalError('');
+                    setDraft((prev) => ({ ...prev, contentReviewed: e.target.checked }));
+                  }}
+                />
+                Revisé el contenido (preguntas, opciones y pistas)
+              </label>
+            )}
 
             <FormMessage message={localError || saveError} />
 

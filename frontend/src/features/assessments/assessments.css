@@ -459,7 +459,7 @@
 }
 
 .qb-opt-mark-btn {
-  min-height: 36px;
+  min-height: 44px;
   padding: 4px 10px;
   border-radius: 999px;
   border: 1px solid #C9D1E0;
@@ -646,3 +646,33 @@
   justify-content: space-between;
   gap: 10px;
 }
+
+/* ───────── Borrador con IA ───────── */
+.qb-ai-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.qb-ai-form { display: flex; flex-direction: column; gap: 12px; }
+.qb-ai-notice {
+  margin: 0; padding: 10px 12px; border-radius: 12px; font-size: 14px; font-weight: 600;
+  background: var(--qb-notice-bg, #FFF6DD); color: var(--qb-notice-fg, #5C4300); border: 1px solid #E8C96A;
+}
+.qb-ai-hint { margin: 0; font-size: 14px; color: #5C4300; }
+.qb-ai-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.qb-ai-actions > button { min-height: 44px; }
+.qb-ai-choice, .qb-ai-result, .qb-review-box {
+  display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 14px;
+  border: 1.5px solid #E8C96A; background: #FFF6DD; color: #3D2E00; overflow-wrap: anywhere;
+}
+.qb-ai-result:focus { outline: 3px solid #4C6FFF; outline-offset: 2px; }
+.qb-review-badge {
+  display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px;
+  background: #FFF6DD; color: #5C4300; border: 1px solid #C9A227; font-size: 12px;
+}
+.qb-review-pending { font-size: 14px; color: #3D2E00; }
+.qb-link-btn {
+  min-height: 44px; padding: 0 4px; border: 0; background: transparent; color: #2F4BC9;
+  font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer;
+}
+.qb-check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 14px; font-weight: 600; }
+.qb-check input { width: 22px; height: 22px; flex: 0 0 auto; }
+.qb-hints { border: 0; margin: 0; padding: 0; min-width: 0; }
+.qb-opt-error-label { font-size: 13px; font-weight: 600; color: #3B4560; }
+.qb-opt-error-tag { font-size: 12px; color: #3B4560; overflow-wrap: anywhere; }

@@ -5,9 +5,22 @@ import { sendData } from '../../shared/utils/http.js';
 
 /**
  * @param {ReturnType<import('./assessments.service.js').createAssessmentsService>} service
+ * @param {{ quizAi: ReturnType<import('./quiz-ai.service.js').createQuizAiService>, aiDraftLimit: { remaining: (id: string) => number } }} ai
  */
-export function createAssessmentsController(service) {
+export function createAssessmentsController(service, { quizAi, aiDraftLimit }) {
   return {
+    getAiDraftStatus: (req, res) => sendData(res, quizAi.getStatus(aiDraftLimit.remaining(String(req.auth.sub)))),
+    createAiDraft: async (req, res, next) => {
+      // Si la docente cancela (cierra la conexión), se cancela también la llamada a la IA.
+      const controller = new AbortController();
+      res.on('close', () => { if (!res.writableFinished) controller.abort(); });
+      try {
+        const { data, meta } = await quizAi.createDraft(req.auth, req.body, { signal: controller.signal });
+        sendData(res, data, { meta });
+      } catch (error) {
+        next(error);
+      }
+    },
     listQuestions: (req, res) => {
       const questions = service.listQuestions(req.query);
       sendData(res, questions, { meta: { count: questions.length } });

@@ -82,6 +82,36 @@ export function loadConfig(source = process.env) {
         max: Number(source.AUTH_SECRET_ATTEMPTS_MAX || 8),
       },
     },
+    // Cuestionarios con IA (opcional): sin llave la función queda deshabilitada.
+    ai: aiConfig(source),
+  };
+}
+
+const AI_DEFAULT_MODELS = Object.freeze({ gemini: 'gemini-3.5-flash-lite', claude: 'claude-opus-5-5' });
+
+/**
+ * Proveedor de IA: `AI_PROVIDER` (gemini | claude) o, si falta, el de la llave presente (Gemini primero).
+ * `AI_MODEL` es opcional; por defecto, el modelo estable del proveedor.
+ */
+function aiConfig(source) {
+  const anthropicVar = source.ANTHROPIC_API_KEY?.trim() || null;
+  // Las llaves de Anthropic empiezan con `sk-ant-`; otra llave en ANTHROPIC_API_KEY (p. ej. de Gemini) se usa como Gemini.
+  const misplacedGemini = anthropicVar && !anthropicVar.startsWith('sk-ant-') ? anthropicVar : null;
+  const keys = {
+    gemini: source.GEMINI_API_KEY?.trim() || misplacedGemini,
+    claude: misplacedGemini ? null : anthropicVar,
+  };
+  const requested = source.AI_PROVIDER?.trim().toLowerCase();
+  const provider = Object.hasOwn(keys, requested ?? '') ? requested : keys.gemini ? 'gemini' : keys.claude ? 'claude' : null;
+  // Un AI_MODEL de otro proveedor (p. ej. `claude-…` con Gemini) fallaría: se usa el modelo por defecto.
+  const model = source.AI_MODEL?.trim();
+  return {
+    provider,
+    apiKey: provider ? keys[provider] : null,
+    model: model && model.startsWith(provider ?? 'gemini') ? model : AI_DEFAULT_MODELS[provider ?? 'gemini'],
+    timeoutMs: Number(source.AI_TIMEOUT_MS || 90_000),
+    ratePerHour: Number(source.AI_RATE_LIMIT_PER_HOUR || 10),
+    maxQuestions: Math.min(8, Math.max(3, Number(source.AI_MAX_QUESTIONS || 8))),
   };
 }
 

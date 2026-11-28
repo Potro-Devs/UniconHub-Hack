@@ -29,10 +29,10 @@ export function createApiClient({ baseUrl, fetchImpl = (...args) => fetch(...arg
   /**
    * @param {string} method
    * @param {string} path Ruta relativa a `baseUrl` (p. ej. `/auth/login`).
-   * @param {{ body?: unknown, auth?: boolean, signal?: AbortSignal, responseType?: 'json' | 'blob' }} [options]
-   * @returns {Promise<any>} El campo `data` de JSON, o un Blob para descargas autenticadas.
+   * @param {{ body?: unknown, auth?: boolean, signal?: AbortSignal, responseType?: 'json' | 'blob', withMeta?: boolean }} [options]
+   * @returns {Promise<any>} El campo `data` de JSON (o `{ data, meta }` con `withMeta`), o un Blob para descargas autenticadas.
    */
-  async function request(method, path, { body, auth = true, signal, responseType = 'json' } = {}) {
+  async function request(method, path, { body, auth = true, signal, responseType = 'json', withMeta = false } = {}) {
     const headers = { Accept: responseType === 'blob' ? '*/*' : 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     const token = auth ? getToken() : null;
@@ -47,7 +47,7 @@ export function createApiClient({ baseUrl, fetchImpl = (...args) => fetch(...arg
         signal,
       });
     } catch (error) {
-      if (error?.name === 'AbortError') throw error;
+      if (error?.name === 'AbortError' || error?.name === 'TimeoutError') throw error;
       throw new ApiError({ status: 0, code: 'NETWORK_ERROR', message: NETWORK_ERROR_MESSAGE });
     }
 
@@ -64,7 +64,7 @@ export function createApiClient({ baseUrl, fetchImpl = (...args) => fetch(...arg
       if (response.status === 401 && token) onUnauthorized(error);
       throw error;
     }
-    return payload?.data;
+    return withMeta ? { data: payload?.data, meta: payload?.meta ?? {} } : payload?.data;
   }
 
   return {
