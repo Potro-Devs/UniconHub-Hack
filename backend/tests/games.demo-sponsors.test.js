@@ -82,6 +82,16 @@ describe('marcas de demostración: API con la carpeta del servidor', () => {
   });
   after(async () => { await api.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
+  test('el login puede consultar solo las marcas con logo, sin sesión ni archivos privados', async () => {
+    const res = await fetch(`${api.base}/api/v1/demo-sponsors`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('cache-control'), 'public, max-age=300');
+    assert.deepEqual(await res.json(), {
+      data: [{ name: 'Marca A', logoUrl: '/api/v1/demo-sponsors/cuadernos.png' }],
+      meta: { demo: true },
+    });
+  });
+
   test('el catálogo y el juego muestran la marca del servidor, siempre como demostración', async () => {
     const games = (await api.call('GET', '/api/v1/games', { token })).body.data.games;
     const grammar = games.find((g) => g.code === 'grammar_fix');

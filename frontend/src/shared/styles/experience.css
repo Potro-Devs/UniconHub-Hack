@@ -71,3 +71,9 @@ html.axi-motion-off *, html.axi-motion-off *::before, html.axi-motion-off *::aft
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; } }
 @media print { .motion-toggle, .student-header, .student-utility, .student-footer, .activity-header, .teacher-workflow { display: none !important; }.teacher-shell, .student-shell, .student-stage { background: white !important; height: auto !important; } }
+
+/* Franja de patrocinadores del login: pequeña, abajo y en escala de grises (sin competir con el acceso). */
+.login-sponsors { display: grid; justify-items: center; gap: 6px; padding: 8px 16px 20px; color: var(--axi-muted); font-size: .75rem; text-align: center; }
+.login-sponsors ul { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 12px 20px; margin: 0; padding: 0; list-style: none; }
+.login-sponsors img { display: block; max-height: 28px; max-width: 96px; object-fit: contain; filter: grayscale(1); opacity: .75; }
+.login-sponsors small { font-size: .6875rem; }
